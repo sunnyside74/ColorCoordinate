@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>CIE 1931 색좌표계</title>
+<style>
+  :root { --bg:#f4f5f7; --panel:#fff; --fg:#1d2330; --muted:#667085; --line:#d8dce3; --accent:#2563eb; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--fg);
+         font-family:"Segoe UI","Malgun Gothic",sans-serif; }
+  h1 { font-size:18px; margin:0 0 12px; }
+  .wrap { display:flex; flex-wrap:wrap; gap:16px; align-items:flex-start; }
+  .chart { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px;
+           flex:0 1 740px; min-width:300px; }
+  canvas { display:block; width:100%; height:auto; cursor:crosshair; touch-action:none; }
+  .side { flex:1 1 300px; max-width:420px; background:var(--panel); border:1px solid var(--line);
+          border-radius:8px; padding:14px; }
+  fieldset { border:1px solid var(--line); border-radius:6px; margin:0 0 12px; padding:8px 10px 10px; }
+  legend { font-size:12px; color:var(--muted); padding:0 4px; }
+  .row { display:grid; grid-template-columns:auto 1fr auto 1fr; gap:6px 8px; align-items:center; }
+  .row label { font-size:13px; color:var(--muted); text-align:right; }
+  input[type=number] { width:100%; padding:5px 6px; border:1px solid var(--line); border-radius:4px;
+                       font:inherit; font-size:14px; font-variant-numeric:tabular-nums; }
+  input[type=number]:focus { outline:2px solid var(--accent); outline-offset:-1px; }
+  input.bad { border-color:#d92d20; background:#fef3f2; }
+  .swatch { height:44px; border-radius:6px; border:1px solid var(--line); margin-bottom:8px;
+            display:flex; align-items:center; justify-content:center;
+            font:600 14px Consolas,monospace; }
+  .side { display:flex; flex-direction:column; gap:12px; }
+  .box { border:1px solid var(--line); border-radius:8px; padding:12px; background:#fafbfc; }
+  .box > h2 { font-size:14px; margin:0 0 10px; padding-bottom:6px; border-bottom:1px solid var(--line); }
+  .box fieldset:last-child { margin-bottom:0; }
+  table.vals { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+  table.vals th { text-align:left; font-weight:normal; color:var(--muted); padding:3px 0; width:42%; }
+  table.vals td { text-align:right; font-weight:600; padding:3px 0; font-family:Consolas,"Courier New",monospace; }
+  table.vals tr + tr > * { border-top:1px solid var(--line); }
+  .zones { display:flex; gap:12px; flex-wrap:wrap; margin:2px 0 0 22px; }
+  .zones label { display:inline-flex; align-items:center; gap:4px; }
+  .zones label:has(:disabled) { opacity:.45; }
+  .zones i { display:inline-block; width:12px; height:12px; border-radius:2px; }
+  .box > h2:has(button) { display:flex; justify-content:space-between; align-items:center; }
+  #reset, #snap { font:inherit; font-size:12px; font-weight:normal; padding:3px 10px; border:1px solid var(--line);
+           border-radius:4px; background:#fff; color:var(--fg); cursor:pointer; }
+  #reset:hover, #snap:hover { border-color:var(--accent); color:var(--accent); }
+  .warn { color:#d92d20; font-size:12px; margin-top:6px; }
+  .opts label { display:block; font-size:13px; margin:2px 0; }
+  .note { font-size:12px; color:var(--muted); margin-top:8px; line-height:1.5; }
+</style>
+</head>
+<body>
+<h1>CIE 1931 색도 좌표계</h1>
+<div class="wrap">
+  <div class="chart"><canvas id="cv"></canvas></div>
+
+  <div class="side">
+    <section class="box">
+      <h2>선택한 색 정보 <button type="button" id="snap" title="차트 그림과 값을 HTML 파일로 저장">스냅샷 저장</button></h2>
+      <div class="swatch" id="swatch"></div>
+      <div id="info">차트를 클릭하거나 값을 입력하세요.</div>
+    </section>
+
+    <section class="box">
+    <h2>값 입력 <button type="button" id="reset" title="D65 (x=0.3127, y=0.3290)로 초기화">초기화</button></h2>
+    <fieldset>
+      <legend>CIE 1931 (x, y)</legend>
+      <div class="row">
+        <label for="x">x</label><input type="number" id="x" step="0.001">
+        <label for="y">y</label><input type="number" id="y" step="0.001">
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>CIE 1960 (u, v)</legend>
+      <div class="row">
+        <label for="u">u</label><input type="number" id="u" step="0.001">
+        <label for="v">v</label><input type="number" id="v" step="0.001">
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>CIE 1976 (u′, v′)</legend>
+      <div class="row">
+        <label for="up">u′</label><input type="number" id="up" step="0.001">
+        <label for="vp">v′</label><input type="number" id="vp" step="0.001">
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>색온도 (흑체 궤적 위의 점)</legend>
+      <div class="row">
+        <label for="cct">CCT [K]</label><input type="number" id="cct" step="50" min="1000" max="25000">
+        <span></span><span></span>
+      </div>
+    </fieldset>
+    </section>
+
+    <section class="box">
+    <h2>표시 옵션</h2>
+    <div class="opts">
+      <label><input type="checkbox" id="optPl" checked> 흑체 궤적 / 등색온도선</label>
+      <label><input type="checkbox" id="optSrgb"> sRGB 색역 삼각형</label>
+      <label><input type="checkbox" id="optGrid" checked> 격자</label>
+      <label><input type="checkbox" id="optZones"> 전광판 색도 규격 영역</label>
+      <div class="zones">
+        <label><input type="checkbox" class="zone" data-z="R"> <i style="background:#a00000"></i>R</label>
+        <label><input type="checkbox" class="zone" data-z="G"> <i style="background:#00c080"></i>G</label>
+        <label><input type="checkbox" class="zone" data-z="B"> <i style="background:#2060e0"></i>B</label>
+        <label><input type="checkbox" class="zone" data-z="W"> <i style="background:#555"></i>White</label>
+      </div>
+    </div>
+    </section>
+    <div class="note">u, v는 CIE 1960 UCS, u′, v′는 CIE 1976 UCS 값입니다.
+      CCT는 1960 uv 평면에서 흑체 궤적과 가장 가까운 점으로 구하며(Duv 포함), 궤적에서 너무 멀면(|Duv|&gt;0.05) 표시하지 않습니다.
+      배경색은 sRGB로 근사한 표시용입니다.</div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // CIE 1931 2° 표준관측자 스펙트럼 궤적 (파장 nm, x, y), 10nm 간격
+  const LOCUS = [
+    [380,.1741,.0050],[390,.1740,.0050],[400,.1733,.0048],[410,.1726,.0048],[420,.1714,.0051],
+    [430,.1689,.0069],[440,.1644,.0109],[450,.1566,.0177],[460,.1440,.0297],[470,.1241,.0578],
+    [480,.0913,.1327],[490,.0454,.2950],[500,.0082,.5384],[510,.0139,.7502],[520,.0743,.8338],
+    [530,.1547,.8059],[540,.2296,.7543],[550,.3016,.6923],[560,.3731,.6245],[570,.4441,.5547],
+    [580,.5125,.4866],[590,.5752,.4242],[600,.6270,.3725],[610,.6658,.3340],[620,.6915,.3083],
+    [630,.7079,.2920],[640,.7190,.2809],[650,.7260,.2740],[660,.7300,.2700],[670,.7320,.2680],
+    [680,.7334,.2666],[690,.7344,.2656],[700,.7347,.2653]
+  ];
+
+  // 전광판 색도 규격 영역: EL265 색도, KS A 0061에 따른 XYZ 표시계 색도좌표 (x, y 꼭짓점 1→2→3→4)
+  // R·G·B는 꼭짓점 1과 4가 스펙트럼 궤적 근처에 있어 1–4 직선 대신 스펙트럼 궤적이 경계가 된다(open:true).
+  // 규격이 바뀌면 이 값만 수정하면 된다.
+  const ZONES = {
+    R: { name:'Red',   color:'#a00000', open:true, pts:[[.730,.270],[.627,.283],[.569,.341],[.655,.345]] },
+    G: { name:'Green', color:'#00c080', open:true, pts:[[.405,.585],[.372,.493],[.209,.383],[.013,.486]] },
+    B: { name:'Blue',  color:'#2060e0', open:true, pts:[[.068,.200],[.220,.285],[.230,.205],[.150,.040]] },
+    W: { name:'White', color:'#555555', pts:[[.280,.220],[.245,.300],[.360,.400],[.390,.330]] }
+  };
+  const zoneOn = k => document.getElementById('optZones').checked &&
+                      document.querySelector(`.zone[data-z="${k}"]`).checked;
+
+  const D65 = [0.3127, 0.3290];       // 초기값 및 sRGB 백색점
+  const CENTER = [0.33, 0.33];        // 파장 눈금의 바깥 방향 기준점
+  const DUV_MAX = 0.05;               // 이 이상 흑체 궤적에서 멀면 CCT를 정의하지 않음
+
+  // ---- 좌표 변환 ----
+  const xy2uv  = (x, y) => { const d = -2*x + 12*y + 3; return [4*x/d, 6*y/d]; };       // 1931 -> 1960
+  const uv2xy  = (u, v) => { const d = 2*u - 8*v + 4;  return [3*u/d, 2*v/d]; };
+  const xy2upvp = (x, y) => { const d = -2*x + 12*y + 3; return [4*x/d, 9*y/d]; };      // 1931 -> 1976
+  const upvp2xy = (u, v) => { const d = 6*u - 16*v + 12; return [9*u/d, 4*v/d]; };
+
+  // Planckian locus (Krystek 1985), CIE 1960 uv
+  function planckUV(T) {
+    const u = (0.860117757 + 1.54118254e-4*T + 1.28641212e-7*T*T) /
+              (1 + 8.42420235e-4*T + 7.08145163e-7*T*T);
+    const v = (0.317398726 + 4.22806245e-5*T + 4.20481691e-8*T*T) /
+              (1 - 2.89741816e-5*T + 1.61456053e-7*T*T);
+    return [u, v];
+  }
+  const T_MIN = 1000, T_MAX = 25000;
+
+  function cctFromUV(u, v) {
+    let best = Infinity, bt = T_MIN;
+    for (let T = T_MIN; T <= T_MAX; T *= 1.01) {
+      const [pu, pv] = planckUV(T), d = (u-pu)**2 + (v-pv)**2;
+      if (d < best) { best = d; bt = T; }
+    }
+    let lo = bt/1.01, hi = Math.min(bt*1.01, T_MAX);
+    lo = Math.max(lo, T_MIN);
+    for (let i = 0; i < 40; i++) {            // 삼분 탐색으로 정밀화
+      const m1 = lo + (hi-lo)/3, m2 = hi - (hi-lo)/3;
+      const [a,b] = planckUV(m1), [c,d] = planckUV(m2);
+      if ((u-a)**2+(v-b)**2 < (u-c)**2+(v-d)**2) hi = m2; else lo = m1;
+    }
+    const T = (lo+hi)/2, [pu, pv] = planckUV(T);
+    const duv = Math.hypot(u-pu, v-pv) * (v >= pv ? 1 : -1);
+    // 가장 가까운 점이 궤적의 끝점이면, 그 끝을 넘어선 점인지 접선 방향으로 판정
+    let inRange = true;
+    const atMin = T < T_MIN*1.0005, atMax = T > T_MAX/1.0005;
+    if (atMin || atMax) {
+      const [qu, qv] = planckUV(atMin ? T*1.01 : T/1.01);
+      if ((u-pu)*(pu-qu) + (v-pv)*(pv-qv) > 1e-9) inRange = false;
+    }
+    return { T, duv, inRange };
+  }
+
+  // xy → 표시용 sRGB (밝기 정규화, 색역 밖은 탈채도로 클리핑)
+  function xy2rgb(x, y) {
+    if (y <= 0) return [0,0,0];
+    const X = x/y, Y = 1, Z = (1-x-y)/y;
+    let r =  3.2406*X - 1.5372*Y - 0.4986*Z;
+    let g = -0.9689*X + 1.8758*Y + 0.0415*Z;
+    let b =  0.0557*X - 0.2040*Y + 1.0570*Z;
+    const mn = Math.min(r, g, b);
+    if (mn < 0) { r -= mn; g -= mn; b -= mn; }
+    const mx = Math.max(r, g, b) || 1;
+    const gm = c => { c /= mx; return 255 * (c <= 0.0031308 ? 12.92*c : 1.055*Math.pow(c, 1/2.4) - 0.055); };
+    return [gm(r), gm(g), gm(b)];
+  }
+
+  // ---- 캔버스 ----
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const W = 716, H = 790, ML = 52, MT = 20, S = 800;       // S: 1.0 단위당 px
+  const XMAX = 0.8, YMAX = 0.9;
+  const PW = XMAX*S, PH = YMAX*S;
+  const px = x => ML + x*S, py = y => MT + PH - y*S;
+  const fromPx = (cx, cy) => [(cx-ML)/S, (MT+PH-cy)/S];
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  cv.width = W*dpr; cv.height = H*dpr;
+
+  const st = { x: null, y: null };
+  let base = null;
+
+  // 스펙트럼 궤적을 Catmull-Rom으로 1nm 보간
+  const smooth = (() => {
+    const out = [], n = LOCUS.length;
+    for (let i = 0; i < n-1; i++) {
+      const p0 = LOCUS[Math.max(i-1,0)], p1 = LOCUS[i], p2 = LOCUS[i+1], p3 = LOCUS[Math.min(i+2,n-1)];
+      for (let k = 0; k < 10; k++) {
+        const t = k/10, t2 = t*t, t3 = t2*t;
+        const f = j => 0.5*((2*p1[j]) + (-p0[j]+p2[j])*t + (2*p0[j]-5*p1[j]+4*p2[j]-p3[j])*t2 + (-p0[j]+3*p1[j]-3*p2[j]+p3[j])*t3);
+        out.push([f(1), f(2)]);
+      }
+    }
+    out.push([LOCUS[n-1][1], LOCUS[n-1][2]]);
+    return out;
+  })();
+
+  function locusPath(c) {
+    c.beginPath();
+    smooth.forEach(([x,y], i) => i ? c.lineTo(px(x), py(y)) : c.moveTo(px(x), py(y)));
+    c.closePath();
+  }
+
+  function haloText(c, text, x, y, color) {
+    c.lineWidth = 3; c.strokeStyle = 'rgba(255,255,255,.9)'; c.strokeText(text, x, y);
+    c.fillStyle = color || '#111'; c.fillText(text, x, y);
+  }
+
+  // 색 채움은 옵션과 무관하므로 한 번만 계산해 캐시한다
+  let fill = null;
+  function getFill() {
+    if (fill) return fill;
+    const iw = Math.round(PW*dpr), ih = Math.round(PH*dpr);
+    const img = new ImageData(iw, ih);
+    for (let j = 0; j < ih; j++) {
+      const y = YMAX - (j+0.5)/ih*YMAX;
+      for (let i = 0; i < iw; i++) {
+        const x = (i+0.5)/iw*XMAX, o = (j*iw+i)*4;
+        const [r,g,b] = xy2rgb(x, y);
+        img.data[o]=r; img.data[o+1]=g; img.data[o+2]=b; img.data[o+3]=255;
+      }
+    }
+    fill = document.createElement('canvas'); fill.width = iw; fill.height = ih;
+    fill.getContext('2d').putImageData(img, 0, 0);
+    return fill;
+  }
+
+  function drawBase() {
+    base = document.createElement('canvas');
+    base.width = W*dpr; base.height = H*dpr;
+    const c = base.getContext('2d');
+    c.scale(dpr, dpr);
+    c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
+
+    // 색 채움 (궤적 내부)
+    const off = getFill();
+    c.save(); locusPath(c); c.clip(); c.drawImage(off, ML, MT, PW, PH); c.restore();
+
+    // 격자 / 축
+    const grid = document.getElementById('optGrid').checked;
+    c.font = '12px Segoe UI, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'top';
+    c.lineWidth = 1;
+    for (let v = 0; v <= XMAX+1e-9; v += 0.1) {
+      const X = px(v);
+      if (grid) { c.strokeStyle = 'rgba(0,0,0,.18)'; c.beginPath(); c.moveTo(X, MT); c.lineTo(X, MT+PH); c.stroke(); }
+      c.fillStyle = '#444'; c.fillText(v.toFixed(1), X, MT+PH+6);
+    }
+    c.textAlign = 'right'; c.textBaseline = 'middle';
+    for (let v = 0; v <= YMAX+1e-9; v += 0.1) {
+      const Y = py(v);
+      if (grid) { c.strokeStyle = 'rgba(0,0,0,.18)'; c.beginPath(); c.moveTo(ML, Y); c.lineTo(ML+PW, Y); c.stroke(); }
+      c.fillStyle = '#444'; c.fillText(v.toFixed(1), ML-6, Y);
+    }
+    c.strokeStyle = '#444'; c.strokeRect(ML, MT, PW, PH);
+    c.fillStyle = '#222'; c.font = 'bold 13px Segoe UI, sans-serif';
+    c.textAlign = 'center'; c.textBaseline = 'alphabetic';
+    c.fillText('x', ML+PW/2, H-8);
+    c.save(); c.translate(14, MT+PH/2); c.rotate(-Math.PI/2); c.fillText('y', 0, 0); c.restore();
+
+    // 스펙트럼 궤적 외곽선
+    locusPath(c); c.strokeStyle = '#222'; c.lineWidth = 1.5; c.stroke();
+
+    // 파장 눈금/라벨
+    c.font = '11px Segoe UI, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    for (const [nm, x, y] of LOCUS) {
+      const major = [460,480,500,520,540,560,580,600,620,700].includes(nm);
+      const dx = x-CENTER[0], dy = y-CENTER[1], len = Math.hypot(dx, dy) || 1;
+      const nx = dx/len, ny = -dy/len;                    // 화면 좌표계의 바깥 방향
+      const X = px(x), Y = py(y);
+      c.strokeStyle = '#222'; c.lineWidth = 1;
+      c.beginPath(); c.moveTo(X, Y); c.lineTo(X+nx*(major?8:5), Y+ny*(major?8:5)); c.stroke();
+      if (major) { c.fillStyle = '#222'; c.fillText(nm, X+nx*22, Y+ny*14); }
+    }
+
+    // sRGB 색역
+    if (document.getElementById('optSrgb').checked) {
+      const tri = [[.64,.33],[.30,.60],[.15,.06]];
+      c.beginPath(); tri.forEach(([x,y],i)=> i? c.lineTo(px(x),py(y)) : c.moveTo(px(x),py(y))); c.closePath();
+      c.setLineDash([6,4]); c.strokeStyle = '#000'; c.lineWidth = 1.5; c.stroke(); c.setLineDash([]);
+      c.font = '11px Segoe UI, sans-serif'; c.textAlign = 'left'; c.textBaseline = 'middle';
+      haloText(c, 'sRGB', px(.64)-34, py(.33)+14);
+      const [wx, wy] = D65;
+      c.fillStyle = '#fff'; c.strokeStyle = '#000';
+      c.beginPath(); c.arc(px(wx), py(wy), 3, 0, 7); c.fill(); c.stroke();
+      haloText(c, 'D65', px(wx)+6, py(wy)+10);
+    }
+
+    // 전광판 색도 규격 영역
+    for (const k in ZONES) {
+      if (!zoneOn(k)) continue;
+      const z = ZONES[k];
+      c.beginPath(); z.pts.forEach(([x,y],i)=> i? c.lineTo(px(x),py(y)) : c.moveTo(px(x),py(y)));
+      if (!z.open) c.closePath();                          // R·G·B는 1–4 직선을 그리지 않음
+      c.lineJoin = 'round'; c.lineWidth = 3; c.strokeStyle = z.color; c.stroke();
+    }
+
+    // 흑체 궤적 + 등색온도선
+    if (document.getElementById('optPl').checked) {
+      c.beginPath();
+      for (let T = 1000; T <= 25000; T *= 1.01) {
+        const [x, y] = uv2xy(...planckUV(T));
+        T === 1000 ? c.moveTo(px(x), py(y)) : c.lineTo(px(x), py(y));
+      }
+      c.strokeStyle = '#111'; c.lineWidth = 2; c.stroke();
+
+      c.font = '11px Segoe UI, sans-serif';
+      const placed = [];                                   // 이미 배치된 라벨 박스 (겹침 방지)
+      const hit = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+      [1500,2000,2500,3000,3500,4000,5000,6500,10000,20000].forEach((T, idx) => {
+        const e = 1.01;
+        const [u0, v0] = planckUV(T/e), [u1, v1] = planckUV(T*e), [u, v] = planckUV(T);
+        let tu = u1-u0, tv = v1-v0; const tl = Math.hypot(tu, tv);
+        const nu = -tv/tl, nv = tu/tl;                     // v가 큰 쪽(위쪽)이 +
+        const L = 0.014;
+        const [ax, ay] = uv2xy(u - nu*L*0.6, v - nv*L*0.6), [bx, by] = uv2xy(u + nu*L, v + nv*L);
+        c.strokeStyle = '#111'; c.lineWidth = 1.2;
+        c.beginPath(); c.moveTo(px(ax), py(ay)); c.lineTo(px(bx), py(by)); c.stroke();
+        // 가로 라벨을 등색온도선 연장선 위에 안/바깥 두 줄로 엇갈려 배치 (겹치면 더 바깥으로)
+        const [x0, y0] = uv2xy(u, v), [sx, sy] = uv2xy(u + nu*L, v + nv*L);
+        const X0 = px(x0), Y0 = py(y0), SX = px(sx), SY = py(sy);
+        const dl = Math.hypot(SX-X0, SY-Y0) || 1, dx = (SX-X0)/dl, dy = (SY-Y0)/dl;
+        const txt = T + 'K', hw = c.measureText(txt).width/2 + 1, hh = 6;
+        const r0 = idx > 0 && idx % 2 === 0 ? 34 : 14;     // 1500K·2000K 안쪽, 이후 2500K부터 바깥/안쪽 교대
+        let r = r0, X, Y, box;
+        for (let k = 0; k < 15; k++, r += 5) {
+          // 방향벡터 기준으로 박스 가장자리까지의 거리를 더해 라벨이 눈금 끝에서 떨어지게 함
+          const edge = Math.min(Math.abs(dx) > 1e-6 ? hw/Math.abs(dx) : 1e9, Math.abs(dy) > 1e-6 ? hh/Math.abs(dy) : 1e9);
+          X = SX + dx*(r + edge - 10); Y = SY + dy*(r + edge - 10);
+          box = { x0: X-hw-2, x1: X+hw+2, y0: Y-hh-1, y1: Y+hh+1 };
+          if (!placed.some(p => hit(p, box))) break;
+        }
+        placed.push(box);
+        if (r > 20) {                                        // 바깥 줄 라벨은 가는 지시선으로 연결
+          const edge = Math.min(Math.abs(dx) > 1e-6 ? hw/Math.abs(dx) : 1e9, Math.abs(dy) > 1e-6 ? hh/Math.abs(dy) : 1e9);
+          c.strokeStyle = 'rgba(0,0,0,.5)'; c.lineWidth = 0.8;
+          c.beginPath(); c.moveTo(SX + dx*2, SY + dy*2); c.lineTo(X - dx*(edge+2), Y - dy*(edge+2)); c.stroke();
+        }
+        c.textAlign = 'center'; c.textBaseline = 'middle';
+        haloText(c, txt, X, Y);
+      });
+    }
+  }
+
+  function render() {
+    if (!base) drawBase();
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(base, 0, 0);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    if (st.x == null) return;
+    const X = px(st.x), Y = py(st.y);
+    if (X < ML-20 || X > ML+PW+20 || Y < MT-20 || Y > MT+PH+20) return;
+    ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.arc(X, Y, 7, 0, 7); ctx.stroke();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#000'; ctx.beginPath(); ctx.arc(X, Y, 7, 0, 7); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(X-13, Y); ctx.lineTo(X-3, Y); ctx.moveTo(X+3, Y); ctx.lineTo(X+13, Y);
+    ctx.moveTo(X, Y-13); ctx.lineTo(X, Y-3); ctx.moveTo(X, Y+3); ctx.lineTo(X, Y+13); ctx.stroke();
+  }
+
+  // ---- 입력/출력 ----
+  const $ = id => document.getElementById(id);
+  const F = { x:$('x'), y:$('y'), u:$('u'), v:$('v'), up:$('up'), vp:$('vp'), cct:$('cct') };
+  const esc = t => String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmt = (n, d=4) => (Math.round(n*10**d)/10**d).toString();
+
+  function inPolygon(x, y, poly = smooth) {
+    let inside = false;
+    for (let i = 0, j = poly.length-1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if ((yi > y) !== (yj > y) && x < (xj-xi)*(y-yi)/(yj-yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+
+  let lastRows = [], lastWarn = [];
+  let exactVals = {};   // 입력칸에 반올림되어 표시된 값의 원래(정밀) 값
+
+  function setXY(x, y) {
+    st.x = x; st.y = y;
+    const [u, v] = xy2uv(x, y), [up, vp] = xy2upvp(x, y);
+    const { T, duv, inRange } = cctFromUV(u, v);
+    const cctOk = inRange && Math.abs(duv) <= DUV_MAX;
+    exactVals = { x, y, u, v, up, vp };
+    const vals = { x:fmt(x), y:fmt(y), u:fmt(u), v:fmt(v), up:fmt(up), vp:fmt(vp),
+                   cct: cctOk ? String(Math.round(T)) : '' };
+    for (const k in F) {
+      F[k].classList.remove('bad');
+      if (document.activeElement === F[k]) continue;
+      F[k].value = vals[k];
+      if (k in exactVals) F[k].dataset.auto = '1';   // 자동 채움: 다시 읽을 때는 정밀 값 사용
+    }
+
+    const [r,g,b] = xy2rgb(x, y);
+    const rgb8 = [r,g,b].map(c => Math.max(0, Math.min(255, Math.round(c))));
+    $('swatch').style.background = `rgb(${rgb8.join(',')})`;
+    $('swatch').textContent = '#' + rgb8.map(c => c.toString(16).padStart(2,'0')).join('').toUpperCase();
+    $('swatch').style.color = (0.299*rgb8[0] + 0.587*rgb8[1] + 0.114*rgb8[2]) > 140 ? '#111' : '#fff';
+    const ok = inPolygon(x, y);
+    const f4 = n => n.toFixed(4);
+    const rows = [['x', f4(x)], ['y', f4(y)], ['u (1960)', f4(u)], ['v (1960)', f4(v)],
+                  ['u′ (1976)', f4(up)], ['v′ (1976)', f4(vp)],
+                  ['CCT', cctOk ? Math.round(T) + ' K' : '—'],
+                  ['Duv', cctOk ? (duv >= 0 ? '+' : '') + duv.toFixed(4) : '—']];
+    lastRows = rows;
+    lastWarn = [!cctOk && 'CCT: 흑체 궤적에서 멀거나 범위(1000~25000K) 밖이라 정의되지 않음',
+                !ok && '가시 색 영역 밖의 좌표입니다.'].filter(Boolean);
+    $('info').innerHTML =
+      `<table class="vals">${rows.map(([k, val]) => `<tr><th>${esc(k)}</th><td>${esc(val)}</td></tr>`).join('')}</table>` +
+      lastWarn.map(t => `<div class="warn">${esc(t)}</div>`).join('');
+    render();
+  }
+
+  function num(el) { const n = parseFloat(el.value); el.classList.toggle('bad', !isFinite(n)); return isFinite(n) ? n : null; }
+  function pair(a, b, conv) {
+    const get = k => F[k].dataset.auto ? exactVals[k] : num(F[k]);   // 자동 채움 칸은 정밀 값 사용
+    const p = get(a), q = get(b);
+    if (p == null || q == null) return;
+    const [x, y] = conv(p, q);
+    if (!isFinite(x) || !isFinite(y) || y <= 0) { F[a].classList.add('bad'); F[b].classList.add('bad'); return; }
+    setXY(x, y);
+  }
+  const bind = (keys, conv) => keys.forEach(k => F[k].addEventListener('input', () => {
+    delete F[k].dataset.auto;                    // 사용자가 직접 입력한 값
+    pair(keys[0], keys[1], conv);
+  }));
+  bind(['x','y'], (a,b) => [a,b]);
+  bind(['u','v'], uv2xy);
+  bind(['up','vp'], upvp2xy);
+  F.cct.addEventListener('input', () => {
+    const T = num(F.cct);
+    if (T == null || T < T_MIN || T > T_MAX) { F.cct.classList.add('bad'); return; }
+    const [x, y] = uv2xy(...planckUV(T));
+    setXY(x, y);
+  });
+  for (const el of document.querySelectorAll('#optPl,#optSrgb,#optGrid,#optZones,.zone'))
+    el.addEventListener('change', () => {
+      document.querySelectorAll('.zone').forEach(z => z.disabled = !$('optZones').checked);
+      base = null; setXY(st.x, st.y); });
+
+  // 차트 클릭/드래그
+  let down = false;
+  function pick(e) {
+    const r = cv.getBoundingClientRect(), k = W / r.width;
+    const [x, y] = fromPx((e.clientX - r.left)*k, (e.clientY - r.top)*k);
+    if (x < 0 || x > XMAX || y <= 0 || y > YMAX) return;
+    setXY(x, y);
+  }
+  cv.addEventListener('pointerdown', e => { down = true; cv.setPointerCapture(e.pointerId); pick(e); });
+  cv.addEventListener('pointermove', e => { if (down) pick(e); });
+  cv.addEventListener('pointerup', () => down = false);
+  cv.addEventListener('pointercancel', () => down = false);
+
+  document.querySelectorAll('.zone').forEach(z => z.disabled = !$('optZones').checked);
+  // 스냅샷: 차트 그림(PNG)과 결과값만 담은 단일 HTML 파일로 저장
+  $('snap').addEventListener('click', () => {
+    if (st.x == null) return;
+    const d = new Date(), p2 = n => String(n).padStart(2, '0');
+    const stamp = `${d.getFullYear()}${p2(d.getMonth()+1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
+    const when = `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+    const shot = document.createElement('canvas'); shot.width = W; shot.height = H;   // dpr과 무관하게 1배율로 저장
+    const sc = shot.getContext('2d'); sc.imageSmoothingQuality = 'high'; sc.drawImage(cv, 0, 0, W, H);
+    const html = `<!DOCTYPE html>
+<html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>색좌표 스냅샷 ${esc(when)}</title>
+<style>
+body{margin:16px;font-family:"Segoe UI","Malgun Gothic",sans-serif;color:#1d2330}
+h1{font-size:18px;margin:0 0 4px}.t{color:#667085;font-size:12px;margin-bottom:12px}
+.w{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+img{max-width:100%;height:auto;border:1px solid #d8dce3;border-radius:8px;flex:0 1 740px}
+.s{min-width:240px}.sw{height:40px;border-radius:6px;border:1px solid #d8dce3;margin-bottom:8px;background:${esc($('swatch').style.background)};color:${esc($('swatch').style.color)};display:flex;align-items:center;justify-content:center;font:600 14px Consolas,monospace}
+table{border-collapse:collapse;font-size:13px;width:100%}th{text-align:left;font-weight:normal;color:#667085;padding:3px 16px 3px 0}
+td{text-align:right;font-weight:600;font-family:Consolas,monospace;padding:3px 0}tr+tr>*{border-top:1px solid #d8dce3}
+.x{color:#d92d20;font-size:12px;margin-top:6px}
+</style></head><body>
+<h1>CIE 1931 색좌표 스냅샷</h1><div class="t">${esc(when)}</div>
+<div class="w"><img alt="CIE 1931 색도 좌표계" src="${shot.toDataURL('image/png')}">
+<div class="s"><div class="sw">${esc($('swatch').textContent)}</div><table>${lastRows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>${lastWarn.map(t => `<div class="x">${esc(t)}</div>`).join('')}</div></div>
+</body></html>`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    a.download = `colorCoordinate_snapshot_${stamp}.html`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+
+  $('reset').addEventListener('click', () => setXY(...D65));
+  setXY(...D65);   // 초기값: D65
+})();
+</script>
+</body>
+</html>
